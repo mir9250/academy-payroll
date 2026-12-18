@@ -130,13 +130,14 @@ PAYROLL_DATA_DIR=$(mktemp -d) .venv/bin/python -m pytest -q
 ## Windows 배포판 (Python 설치 불필요)
 
 기존 개발용 실행 방법과 별도로 `AcademyPayroll.exe` 단일 실행 파일을 제공합니다.
-현재 저장소가 빈 상태에서 시작되어 배포 브랜치에만 업로드했으며, 아래 다운로드는
-**Windows package 워크플로가 성공한 이후** 사용할 수 있습니다.
+배포 기준은 GitHub의 `main`이며, 실제 Windows x64 runner에서 전체 테스트·단일 EXE 빌드·실행 검증이 성공한 ZIP만 사용합니다. 최신 빌드 결과는 문서 마지막의 Windows 배포 검증 기록에 남깁니다.
+
+최신 검증 완료 배포본: [Windows 배포 Artifact 다운로드](https://github.com/mir9250/academy-payroll/actions/runs/50238891076/artifacts/17200817391) · [빌드·실행 결과](https://github.com/mir9250/academy-payroll/actions/runs/50238891076). Artifact는 30일 보관되므로 내려받은 최종 ZIP은 별도 보관하세요.
 
 ### 다운로드·실행·종료
 
 1. GitHub 저장소 → **Actions → Windows package → 성공한 실행**을 엽니다.
-2. **Artifacts → AcademyPayroll-windows-x64-…** ZIP을 다운로드하고 압축을 풉니다.
+2. **Artifacts → AcademyPayroll-windows-x64-…**를 다운로드합니다. GitHub Artifact ZIP 안에 배포 ZIP이 있으면 그 ZIP도 압축을 풉니다. 최종 배포 ZIP에는 `AcademyPayroll.exe`, `SHA256.txt`, `build-dependencies.txt` 세 파일만 있습니다.
    Artifact 다운로드에는 GitHub 로그인이 필요하며 보관 기간은 30일입니다.
    `v*` 태그 빌드는 검토용 Draft Release도 생성합니다. 공개 Release는 검토 후 게시합니다.
 3. `AcademyPayroll.exe`를 더블클릭합니다. 서버 준비가 끝나면 기본 브라우저가 열립니다.
@@ -149,19 +150,31 @@ PAYROLL_DATA_DIR=$(mktemp -d) .venv/bin/python -m pytest -q
 서명하지 않은 EXE에 Windows SmartScreen 경고가 나타날 수 있습니다. 저장소와 빌드 결과를
 확인하고 조직의 실행 정책을 따라야 합니다. 다운로드에 동봉한 SHA256.txt로 파일을 비교할 수 있습니다.
 
+### 바탕화면 바로가기와 무설치 실행
+
+압축을 푼 EXE를 계속 사용할 폴더(예: 문서 폴더 안의 `AcademyPayroll`)에 보관합니다. EXE를 마우스 오른쪽 버튼으로 눌러 **추가 옵션 표시 → 보내기 → 바탕 화면에 바로 가기 만들기**를 선택합니다. 또는 바탕화면 우클릭 → **새로 만들기 → 바로 가기**에서 EXE를 지정합니다. 이후 바로가기를 더블클릭하면 서버와 기본 브라우저가 자동 실행됩니다. EXE를 다른 폴더로 이동했다면 바로가기를 다시 만드세요.
+
+`build-dependencies.txt`는 제작에 사용한 라이브러리 버전 기록이며 설치 목록이 아닙니다. 학원 PC에는 Python, pip, 백엔드 서버 또는 별도 라이브러리를 설치하지 않습니다. 인터넷 연결은 다운로드할 때만 필요하고, 실행 중 화면·학원비·정산·백업은 로컬에서 처리합니다.
+
+PowerShell에서 EXE 무결성을 확인하려면 압축을 푼 폴더에서 다음을 실행하고 `SHA256.txt`의 값과 비교합니다.
+
+```powershell
+Get-FileHash .\AcademyPayroll.exe -Algorithm SHA256
+```
+
 ### 데이터 저장 위치·이전·업데이트
 
-배포판은 Windows 사용자 프로필의 **LocalAppData\\AcademyPayroll**을 사용합니다.
-탐색기 주소창에 `%LOCALAPPDATA%\\AcademyPayroll`을 입력하세요.
+배포판은 Windows 사용자 프로필의 **LocalAppData\AcademyPayroll**을 사용합니다.
+탐색기 주소창에 `%LOCALAPPDATA%\AcademyPayroll`을 입력하세요.
 
 - 원본 DB: `academy_payroll.sqlite3`
-- Excel·SQLite 자동 백업: `backups\\급여관리_최신.xlsx`, `backups\\급여관리_최신.sqlite3`
-- 날짜별 백업: `backups\\YYYY-MM-DD\\`
-- 오류 로그: `logs\\errors.log` (최대 512KB × 현재 파일과 보관본 3개)
+- Excel·SQLite 자동 백업: `backups\급여관리_최신.xlsx`, `backups\급여관리_최신.sqlite3`
+- 날짜별 백업: `backups\YYYY-MM-DD\`
+- 오류 로그: `logs\errors.log` (최대 512KB × 현재 파일과 보관본 3개)
 
 **이전 소스 버전에서 처음 배포판으로 이동할 때:** 이전 서버와 배포판을 모두 종료하고,
 기존 `data` 폴더 전체를 별도 위치에 안전하게 복사하세요. 그런 다음 기존 `data` 폴더의
-내용물(DB와 backups 폴더)을 `%LOCALAPPDATA%\\AcademyPayroll`로 복사합니다.
+내용물(DB와 backups 폴더)을 `%LOCALAPPDATA%\AcademyPayroll`로 복사합니다.
 목적지에 이미 DB가 있으면 덮어쓰지 말고 어느 것이 실제 운영 DB인지 먼저 확인하세요.
 복사 후 EXE를 실행하면 기존 ID·PIN 해시·급여·계약을 유지한 채 기존 마이그레이션을 적용합니다.
 Excel만 복원하면 새 계정의 PIN은 포함되지 않으므로 **기존 비밀번호 유지에는 SQLite 이전이 필요**합니다.
@@ -181,12 +194,12 @@ Windows 사용자 계정이 바뀌면 데이터 경로도 바뀝니다. Windows 
 
 ### 오류 해결
 
-- 창은 열렸지만 브라우저가 안 열리면 **급여관리 열기**를 누릅니다.
+- 창은 열렸지만 브라우저가 안 열리면 **급여관리 열기**를 누릅니다. Windows의 HTTP/HTTPS 기본 브라우저가 미설정되어 있다면 설정 → 앱 → 기본 앱에서 이미 설치된 브라우저를 선택하세요.
 - 8000 포트가 사용 중이면 8001~8005 중 사용 가능한 포트로 자동 이동합니다.
   모두 점유되면 기존 프로그램을 정상 종료한 뒤 다시 실행하세요.
 - 이미 실행 중인데 열리지 않으면 기존 실행 창을 확인하세요. 강제 종료 후에는 다시 실행할 수 있습니다.
   잠금 파일 자체는 남아도 OS 잠금이 풀리므로 수동 삭제할 필요가 없습니다.
-- 오류가 나면 데이터를 삭제하거나 초기화하지 말고 `logs\\errors.log`와 발생 상황을 확인하세요.
+- 오류가 나면 데이터를 삭제하거나 초기화하지 말고 `logs\errors.log`와 발생 상황을 확인하세요.
   로그에는 요청 내용·PIN·급여·DB 내용·예외 메시지를 기록하지 않습니다.
 - 데이터가 비어 보이면 Windows 사용자 계정과 위의 이전 절차를 확인하세요.
   기존 DB 위에 새 DB를 덮어쓰지 마세요.
@@ -586,3 +599,38 @@ Excel 형식은 **17**로 갱신하며 ‘학생등록일’, ‘학생등록일
 기존 미커밋 변경사항은 보존했습니다. Git commit·push·merge 및 Windows 배포는 수행하지 않았습니다.
 
 실행 상태 확인: 동일한 학생 DB 경로로 최신 서버를 재시작하고 HTML/JS의 `no-cache` 및 버전 URL, HTTP로 제공되는 JS와 현재 소스의 SHA-256 일치를 확인했습니다. 안전 백업과 전체 테이블 비교에서 재시작 전후 데이터가 동일했고 학생 4명도 유지했습니다. Chrome에서 `/?v=teacher-pin-only-2#management`로 갱신된 화면을 열었습니다.
+
+
+## Windows 배포 검증 결과 — 2026-12-18
+
+기능 기준은 main 커밋 `240051a1fb2994762fa4d2ef30e4cec7aa95ce48`입니다. 이번 배포 작업에서는 급여·학생·인증 정책을 추가 변경하지 않습니다. Windows package 워크플로의 수동 실행은 기존 커밋의 `[skip ci]`와 무관하게 실행할 수 있습니다.
+
+배포 검증에서는 Python/pip이 없는 PATH로 실제 EXE를 일반 실행하고, 실행 창·기본 브라우저·빈 LocalAppData DB·최초 원장 계정·데이터 저장·오프라인 화면·자동 Excel/SQLite 및 날짜별 백업·로그·중복 실행·정상 종료·EXE 교체/이동 후 데이터 보존을 검사합니다. 합성 데이터만 사용한 v1.5 DB를 실제 EXE로 마이그레이션하여 변경 전 안전 백업과 계정·학생·급여 관계 보존도 검사합니다. `previous_run_id`를 지정하면 이전 성공 빌드의 EXE로 데이터를 만든 뒤 새 EXE로 교체합니다.
+
+`Windows-validation-…` Artifact에는 전체 테스트 XML, EXE 검증 JSON과 최초 실행/급여 화면 증빙을 남깁니다. 배포 ZIP에는 검증용 DB·Excel·로그·개인정보·테스트 사진을 포함하지 않습니다. 수정 범위는 빌드 워크플로·배포 검증 스크립트·ZIP 생성 도구·도구 테스트와 이 문서입니다. 개발 DB와 현재 운영 DB는 삭제하거나 변경하지 않습니다. 최종 Windows 빌드·EXE 실행 검증과 배포 ZIP 검사가 성공했으며 아래에 결과를 기록합니다.
+
+
+### 실제 Windows 최종 결과
+
+- 기능 기준: main `240051a1fb2994762fa4d2ef30e4cec7aa95ce48`. 배포 빌드 커밋: `064eda346b65e7e0dc93e8820989175517120d48` (`build/windows-v16-distribution`). 두 커밋 사이 급여·학생·인증·데스크톱 실행·데이터 경로·프론트엔드의 기능 코드는 동일합니다.
+- 실제 빌드: [Windows package 실행 50238891076](https://github.com/mir9250/academy-payroll/actions/runs/50238891076), **성공**. `windows-latest` x64, Python 3.12.10, PyInstaller 6.22.3.
+- 전체 Windows 테스트: **132개 통과, 실패 0, 오류 0, 생략 0**. 기존 Starlette/TestClient 사용 중단 예정 경고 1개.
+- EXE 실제 실행: **10개 항목 통과**. 실행 창·브라우저 열림, LocalAppData 빈 DB·최초 원장 설정, 정액/비율 계약·PIN·학생·배정·출퇴근·확정 급여 저장, 외부 요청 차단 상태의 화면 사용, Excel·SQLite·날짜별 백업·로그, 중복 실행 방지, 정상 종료, 실제 이전 EXE에서 새 EXE로 교체·경로 이동 후 모든 업무 데이터 행 보존, v1.5→스키마 리비전 17 이관 전 백업 및 계정·급여 보존을 검증했습니다. 제품 버전은 v1.6이며 스키마 번호 17과 구분합니다.
+- EXE 검사는 Python/pip을 찾을 수 없는 PATH와 새 Windows runner의 합성 데이터로 수행했습니다. CI에는 Edge를 테스트 프로세스의 기본 브라우저로 명시하고 첫 실행 안내를 억제했습니다. 출하 EXE의 기본 브라우저 선택 로직과 사용자 PC 설정은 변경하지 않았습니다.
+- ZIP 파일 `AcademyPayroll-Windows-x64-v1.6.zip`: **20,400,972바이트**. 내부는 `AcademyPayroll.exe`, `SHA256.txt`, `build-dependencies.txt` 세 파일뿐이며 CRC 검증·실제 x64 PE 형식·해시 일치·패키지 내 DB/Excel/로그/개인정보 파일 미포함을 확인했습니다.
+- EXE: **20,718,326바이트**, SHA-256:
+
+```text
+6369f8c16d3c0d89205c66d3033959fa360a5cf116099c760521d21a31e40c36
+```
+
+Windows Actions의 `Windows-validation-…` Artifact에는 전체 테스트 XML, 실행 검증 JSON과 최초 설정/급여 화면 사진이 있습니다. 이 증빙은 배포 ZIP과 분리합니다. EXE는 Authenticode 서명이 없어 SmartScreen 경고가 나타날 수 있습니다. 출처와 위 해시를 확인하고 학원 PC의 실행 정책을 따르세요.
+
+### 발견한 문제와 수정
+
+1. Windows에서 해시 목록 줄바꿈이 CRLF로 변환되어 배포 도구 테스트 1개가 실패했습니다. SHA256 및 의존성 목록을 UTF-8/LF로 고정해 재검증했고 최종 132개 테스트가 모두 통과했습니다.
+2. 호스팅 runner의 기본 브라우저/첫 실행 상태에 의존한 창 확인이 실패했습니다. CI 프로세스에서 설치된 Edge를 명시하고 첫 실행 안내를 억제하여 실제 브라우저 창과 급여 페이지를 확인했습니다. 프로그램의 급여 및 브라우저 실행 코드는 수정하지 않았습니다.
+
+현재 학원 PC의 실행 정책/백신 환경과 전자서명은 별도 현장 확인 대상입니다. 비율제 추가 정산 정책은 이번 배포에 포함하지 않았습니다. 개발용 기존 DB도 삭제하지 않았습니다.
+
+최종 ZIP에 들어 있는 EXE 자체도 [새 Windows runner 재검증 50239885648](https://github.com/mir9250/academy-payroll/actions/runs/50239885648)에서 동일한 SHA-256으로 확인했습니다. 기존 데이터 폴더가 없는 상태에서 그 최종 바이너리를 실행하여 빈 DB·원장님 초기 설정·일반 실행 창·브라우저·저장·백업·재실행을 포함한 10개 검사를 다시 통과했습니다.

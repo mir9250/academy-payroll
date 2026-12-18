@@ -1,15 +1,27 @@
 name: Windows package
 on:
   workflow_dispatch:
+    inputs:
+      previous_run_id:
+        description: Optional successful Windows run whose EXE will be upgraded in the smoke test
+        required: false
+        type: string
+      verify_existing_only:
+        description: Diagnostic only, test a prior EXE without creating a distribution
+        required: false
+        type: boolean
+        default: false
   push:
     branches: [deployment/windows-packaging, main]
     tags: ['v*']
   pull_request:
 permissions:
   contents: read
+  actions: read
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,26 +29,78 @@ jobs:
           python-version: '3.12'
           architecture: x64
           cache: pip
-      - run: python -m pip install -r requirements-build.txt
+      - name: Install build and test dependencies
+        run: python -m pip install -r requirements-build.txt
       - run: python -m playwright install chromium
-      - run: python scripts/verify_distribution.py
-      - run: python -m pytest -q
-      - run: python -m PyInstaller --clean --noconfirm AcademyPayroll.spec
-      - run: python scripts/verify_distribution.py dist/AcademyPayroll.exe
-      - run: python scripts/smoke_executable.py dist/AcademyPayroll.exe
-      - shell: pwsh
+      - name: Check source privacy and architecture
         run: |
-          Get-FileHash dist/AcademyPayroll.exe -Algorithm SHA256 | Format-List | Out-File dist/SHA256.txt
-          python -m pip freeze | Out-File dist/build-dependencies.txt
-      - uses: actions/upload-artifact@v4
+          python scripts/verify_distribution.py
+          python -c "import struct,sys; assert sys.platform=='win32' and struct.calcsize('P')==8; print(sys.version)"
+      - name: Full Windows regression suite
+        if: inputs.verify_existing_only != true
+        run: python -m pytest -q --junitxml=dist/test-results.xml
+      - name: Build single-file Windows x64 EXE
+        if: inputs.verify_existing_only != true
+        run: python -m PyInstaller --clean --noconfirm AcademyPayroll.spec
+      - name: Check packaged archive privacy
+        if: inputs.verify_existing_only != true
+        run: python scripts/verify_distribution.py dist/AcademyPayroll.exe
+      - name: Download optional previous Windows build
+        if: github.event_name == 'workflow_dispatch' && inputs.previous_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PREVIOUS_RUN: ${{ inputs.previous_run_id }}
+        shell: pwsh
+        run: |
+          $status = gh api "repos/$env:GH_REPO/actions/runs/$env:PREVIOUS_RUN" --jq '.conclusion'
+          if ($status -ne 'success') { throw 'The previous Windows build must have succeeded' }
+          $artifact = gh api "repos/$env:GH_REPO/actions/runs/$env:PREVIOUS_RUN/artifacts" --jq '.artifacts[] | select(.name | startswith("AcademyPayroll-windows-x64-")) | .name'
+          if (-not $artifact) { throw 'Previous Windows artifact missing' }
+          gh run download $env:PREVIOUS_RUN --repo $env:GH_REPO --name $artifact --dir "$env:RUNNER_TEMP/AcademyPayroll-previous"
+          if ($LASTEXITCODE -ne 0) { throw 'Previous Windows artifact download failed' }
+          $zip = Get-ChildItem "$env:RUNNER_TEMP/AcademyPayroll-previous" -Filter 'AcademyPayroll-windows-x64-*.zip' | Select-Object -First 1
+          if ($zip) { Expand-Archive $zip.FullName "$env:RUNNER_TEMP/AcademyPayroll-previous" -Force }
+          if (-not (Test-Path "$env:RUNNER_TEMP/AcademyPayroll-previous/AcademyPayroll.exe")) { throw 'Previous EXE missing' }
+      - name: Stage prior EXE for diagnostic validation only
+        if: inputs.verify_existing_only == true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/AcademyPayroll-previous/AcademyPayroll.exe" dist/AcademyPayroll.exe
+      - name: Verify normal launch, offline UI, storage and EXE upgrade
+        shell: pwsh
+        run: |
+          $prior = "$env:RUNNER_TEMP/AcademyPayroll-previous/AcademyPayroll.exe"
+          if (Test-Path $prior) {
+            python scripts/smoke_executable.py dist/AcademyPayroll.exe --previous-exe $prior
+          } else {
+            python scripts/smoke_executable.py dist/AcademyPayroll.exe
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Create ZIP, SHA256 and dependency manifest
+        if: inputs.verify_existing_only != true
+        run: python scripts/package_windows.py dist
+      - name: Upload installable distribution
+        if: inputs.verify_existing_only != true
+        uses: actions/upload-artifact@v4
         with:
           name: AcademyPayroll-windows-x64-${{ github.run_number }}-${{ github.sha }}
-          path: |
-            dist/AcademyPayroll.exe
-            dist/SHA256.txt
-            dist/build-dependencies.txt
+          path: dist/AcademyPayroll-windows-x64-*.zip
           retention-days: 30
           if-no-files-found: error
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-validation-${{ github.run_number }}-${{ github.sha }}
+          path: |
+            dist/test-results.xml
+            dist/windows-smoke.json
+            dist/first-launch.png
+            dist/packaged-payroll.png
+          retention-days: 30
+          if-no-files-found: warn
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: windows
@@ -53,4 +117,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" release/* --draft --verify-tag --title "$TAG" --notes 'Windows x64 package. Review smoke test results before publication.'
+        run: gh release create "$TAG" release/* --draft --verify-tag --title "$TAG" --notes 'Windows x64 distribution ZIP with EXE, SHA256 and dependencies. Review verification evidence before publication.'

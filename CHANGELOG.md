@@ -1,5 +1,20 @@
 # 변경 이력
 
+## Windows x64 배포 검증 — 2026-12-18
+
+기존 기능 코드를 변경하지 않고 PyInstaller 단일 EXE와 세 파일 배포 ZIP을 제작했습니다. 빌드 커밋 `064eda346b65e7e0dc93e8820989175517120d48`, 실제 Windows 성공 실행: https://github.com/mir9250/academy-payroll/actions/runs/50238891076
+
+Windows 전체 회귀 **132개 통과**, EXE 실행 검증 **10개 항목 통과**. 이전 빌드 EXE에서 새 EXE로 교체하여 PIN·개인정보·학생·계약·출퇴근·정산 원본 행 보존을 확인했습니다. 합성 v1.5 DB의 변경 전 안전 백업과 스키마 17 이관도 실제 EXE로 검증했습니다. ZIP 내부 파일·CRC·x64 PE·SHA256·데이터 미포함 검사를 통과했습니다.
+
+수정: `.github/workflows/windows.yml`, `scripts/smoke_executable.py`, `README.md`, `CHANGELOG.md`.
+신규: `scripts/package_windows.py`, `tests/test_windows_package.py`.
+
+Windows 해시 파일 줄바꿈 문제는 UTF-8/LF로 고정했습니다. 호스팅 runner의 브라우저 첫 실행/기본 선택에 의존하던 검증은 CI 전용 Edge 지정으로 통제했습니다. 설치·바로가기·오프라인 사용·운영 DB 및 백업·로그 위치·EXE 교체 방법·실제 빌드 결과는 README.md에 기록했습니다. 개발 DB는 삭제하지 않았으며 추가 비율제 정책 변경은 없습니다.
+
+최종 ZIP 바이너리의 새 Windows 프로필 재검증도 성공했습니다: https://github.com/mir9250/academy-payroll/actions/runs/50239885648 (동일 SHA-256, 10개 검사 통과).
+
+최종 EXE SHA-256: `6369f8c16d3c0d89205c66d3033959fa360a5cf116099c760521d21a31e40c36`. 배포 파일은 Actions Artifact와 로컬 `dist`에 보관하며 Git 소스에 EXE·DB·Excel·로그를 커밋하지 않습니다. 서명되지 않은 EXE의 SmartScreen 및 학원 PC 실행 정책은 현장 확인 대상입니다.
+
 ## GitHub main 반영 — 2026-12-18
 
 사용자 요청에 따라 앞서 검증한 v1.5 학원 관리 및 v1.6 계정·등록일·비율제 정산·아이디 입력 요소 수정 내용을 GitHub main에 반영합니다. 기존에 main이 없어 현재 저장소 브랜치를 기준으로 main을 만들고 PR로 병합합니다. DB·백업·개인정보 파일은 포함하지 않습니다.
