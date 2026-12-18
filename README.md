@@ -162,17 +162,17 @@ Get-FileHash .\AcademyPayroll.exe -Algorithm SHA256
 
 ### 데이터 저장 위치·이전·업데이트
 
-배포판은 Windows 사용자 프로필의 **LocalAppData\\AcademyPayroll**을 사용합니다.
-탐색기 주소창에 `%LOCALAPPDATA%\\AcademyPayroll`을 입력하세요.
+배포판은 Windows 사용자 프로필의 **LocalAppData\AcademyPayroll**을 사용합니다.
+탐색기 주소창에 `%LOCALAPPDATA%\AcademyPayroll`을 입력하세요.
 
 - 원본 DB: `academy_payroll.sqlite3`
-- Excel·SQLite 자동 백업: `backups\\급여관리_최신.xlsx`, `backups\\급여관리_최신.sqlite3`
-- 날짜별 백업: `backups\\YYYY-MM-DD\\`
-- 오류 로그: `logs\\errors.log` (최대 512KB × 현재 파일과 보관본 3개)
+- Excel·SQLite 자동 백업: `backups\급여관리_최신.xlsx`, `backups\급여관리_최신.sqlite3`
+- 날짜별 백업: `backups\YYYY-MM-DD\`
+- 오류 로그: `logs\errors.log` (최대 512KB × 현재 파일과 보관본 3개)
 
 **이전 소스 버전에서 처음 배포판으로 이동할 때:** 이전 서버와 배포판을 모두 종료하고,
 기존 `data` 폴더 전체를 별도 위치에 안전하게 복사하세요. 그런 다음 기존 `data` 폴더의
-내용물(DB와 backups 폴더)을 `%LOCALAPPDATA%\\AcademyPayroll`로 복사합니다.
+내용물(DB와 backups 폴더)을 `%LOCALAPPDATA%\AcademyPayroll`로 복사합니다.
 목적지에 이미 DB가 있으면 덮어쓰지 말고 어느 것이 실제 운영 DB인지 먼저 확인하세요.
 복사 후 EXE를 실행하면 기존 ID·PIN 해시·급여·계약을 유지한 채 기존 마이그레이션을 적용합니다.
 Excel만 복원하면 새 계정의 PIN은 포함되지 않으므로 **기존 비밀번호 유지에는 SQLite 이전이 필요**합니다.
@@ -197,7 +197,7 @@ Windows 사용자 계정이 바뀌면 데이터 경로도 바뀝니다. Windows 
   모두 점유되면 기존 프로그램을 정상 종료한 뒤 다시 실행하세요.
 - 이미 실행 중인데 열리지 않으면 기존 실행 창을 확인하세요. 강제 종료 후에는 다시 실행할 수 있습니다.
   잠금 파일 자체는 남아도 OS 잠금이 풀리므로 수동 삭제할 필요가 없습니다.
-- 오류가 나면 데이터를 삭제하거나 초기화하지 말고 `logs\\errors.log`와 발생 상황을 확인하세요.
+- 오류가 나면 데이터를 삭제하거나 초기화하지 말고 `logs\errors.log`와 발생 상황을 확인하세요.
   로그에는 요청 내용·PIN·급여·DB 내용·예외 메시지를 기록하지 않습니다.
 - 데이터가 비어 보이면 Windows 사용자 계정과 위의 이전 절차를 확인하세요.
   기존 DB 위에 새 DB를 덮어쓰지 마세요.
