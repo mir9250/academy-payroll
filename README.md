@@ -130,13 +130,12 @@ PAYROLL_DATA_DIR=$(mktemp -d) .venv/bin/python -m pytest -q
 ## Windows 배포판 (Python 설치 불필요)
 
 기존 개발용 실행 방법과 별도로 `AcademyPayroll.exe` 단일 실행 파일을 제공합니다.
-현재 저장소가 빈 상태에서 시작되어 배포 브랜치에만 업로드했으며, 아래 다운로드는
-**Windows package 워크플로가 성공한 이후** 사용할 수 있습니다.
+배포 기준은 GitHub의 `main`이며, 실제 Windows x64 runner에서 전체 테스트·단일 EXE 빌드·실행 검증이 성공한 ZIP만 사용합니다. 최신 빌드 결과는 문서 마지막의 Windows 배포 검증 기록에 남깁니다.
 
 ### 다운로드·실행·종료
 
 1. GitHub 저장소 → **Actions → Windows package → 성공한 실행**을 엽니다.
-2. **Artifacts → AcademyPayroll-windows-x64-…** ZIP을 다운로드하고 압축을 풉니다.
+2. **Artifacts → AcademyPayroll-windows-x64-…**를 다운로드합니다. GitHub Artifact ZIP 안에 배포 ZIP이 있으면 그 ZIP도 압축을 풉니다. 최종 배포 ZIP에는 `AcademyPayroll.exe`, `SHA256.txt`, `build-dependencies.txt` 세 파일만 있습니다.
    Artifact 다운로드에는 GitHub 로그인이 필요하며 보관 기간은 30일입니다.
    `v*` 태그 빌드는 검토용 Draft Release도 생성합니다. 공개 Release는 검토 후 게시합니다.
 3. `AcademyPayroll.exe`를 더블클릭합니다. 서버 준비가 끝나면 기본 브라우저가 열립니다.
@@ -148,6 +147,18 @@ PAYROLL_DATA_DIR=$(mktemp -d) .venv/bin/python -m pytest -q
 
 서명하지 않은 EXE에 Windows SmartScreen 경고가 나타날 수 있습니다. 저장소와 빌드 결과를
 확인하고 조직의 실행 정책을 따라야 합니다. 다운로드에 동봉한 SHA256.txt로 파일을 비교할 수 있습니다.
+
+### 바탕화면 바로가기와 무설치 실행
+
+압축을 푼 EXE를 계속 사용할 폴더(예: 문서 폴더 안의 `AcademyPayroll`)에 보관합니다. EXE를 마우스 오른쪽 버튼으로 눌러 **추가 옵션 표시 → 보내기 → 바탕 화면에 바로 가기 만들기**를 선택합니다. 또는 바탕화면 우클릭 → **새로 만들기 → 바로 가기**에서 EXE를 지정합니다. 이후 바로가기를 더블클릭하면 서버와 기본 브라우저가 자동 실행됩니다. EXE를 다른 폴더로 이동했다면 바로가기를 다시 만드세요.
+
+`build-dependencies.txt`는 제작에 사용한 라이브러리 버전 기록이며 설치 목록이 아닙니다. 학원 PC에는 Python, pip, 백엔드 서버 또는 별도 라이브러리를 설치하지 않습니다. 인터넷 연결은 다운로드할 때만 필요하고, 실행 중 화면·학원비·정산·백업은 로컬에서 처리합니다.
+
+PowerShell에서 EXE 무결성을 확인하려면 압축을 푼 폴더에서 다음을 실행하고 `SHA256.txt`의 값과 비교합니다.
+
+```powershell
+Get-FileHash .\AcademyPayroll.exe -Algorithm SHA256
+```
 
 ### 데이터 저장 위치·이전·업데이트
 
@@ -586,3 +597,12 @@ Excel 형식은 **17**로 갱신하며 ‘학생등록일’, ‘학생등록일
 기존 미커밋 변경사항은 보존했습니다. Git commit·push·merge 및 Windows 배포는 수행하지 않았습니다.
 
 실행 상태 확인: 동일한 학생 DB 경로로 최신 서버를 재시작하고 HTML/JS의 `no-cache` 및 버전 URL, HTTP로 제공되는 JS와 현재 소스의 SHA-256 일치를 확인했습니다. 안전 백업과 전체 테이블 비교에서 재시작 전후 데이터가 동일했고 학생 4명도 유지했습니다. Chrome에서 `/?v=teacher-pin-only-2#management`로 갱신된 화면을 열었습니다.
+
+
+## Windows 배포 검증 준비 — 2026-12-18
+
+기능 기준은 main 커밋 `240051a1fb2994762fa4d2ef30e4cec7aa95ce48`입니다. 이번 배포 작업에서는 급여·학생·인증 정책을 추가 변경하지 않습니다. Windows package 워크플로의 수동 실행은 기존 커밋의 `[skip ci]`와 무관하게 실행할 수 있습니다.
+
+배포 검증에서는 Python/pip이 없는 PATH로 실제 EXE를 일반 실행하고, 실행 창·기본 브라우저·빈 LocalAppData DB·최초 원장 계정·데이터 저장·오프라인 화면·자동 Excel/SQLite 및 날짜별 백업·로그·중복 실행·정상 종료·EXE 교체/이동 후 데이터 보존을 검사합니다. 합성 데이터만 사용한 v1.5 DB를 실제 EXE로 마이그레이션하여 변경 전 안전 백업과 계정·학생·급여 관계 보존도 검사합니다. `previous_run_id`를 지정하면 이전 성공 빌드의 EXE로 데이터를 만든 뒤 새 EXE로 교체합니다.
+
+`Windows-validation-…` Artifact에는 전체 테스트 XML, EXE 검증 JSON과 최초 실행/급여 화면 증빙을 남깁니다. 배포 ZIP에는 검증용 DB·Excel·로그·개인정보·테스트 사진을 포함하지 않습니다. 수정 범위는 빌드 워크플로·배포 검증 스크립트·ZIP 생성 도구·도구 테스트와 이 문서입니다. 개발 DB와 현재 운영 DB는 삭제하거나 변경하지 않습니다. 최종 실행 번호·SHA-256·결과는 실제 Windows 검증 완료 후 기록합니다.
