@@ -17,7 +17,7 @@ from payroll_v13 import (LOGIN_COOLDOWN_SECONDS, LOGIN_FAILURE_LIMIT,
                          _verify_scrypt_secret, password_hash)
 
 
-def reset_pin(db_path, admin_login, admin_password, target_login, new_pin):
+def reset_pin(db_path, admin_login, admin_password, target_login, new_pin, *, teacher_id=None):
     db_path=Path(db_path).resolve(strict=True)
     with closing(sqlite3.connect(db_path)) as conn:
         conn.row_factory=sqlite3.Row
@@ -34,7 +34,7 @@ def reset_pin(db_path, admin_login, admin_password, target_login, new_pin):
             conn.commit()
             raise HTTPException(401,'관리자 인증 정보를 확인해 주세요.')
         hashed=password_hash(new_pin)
-        target=conn.execute('SELECT id FROM teachers WHERE login_id=? COLLATE NOCASE',(target_login,)).fetchone()
+        target=conn.execute("SELECT id FROM teachers WHERE id=? AND role='teacher'",(teacher_id,)).fetchone() if isinstance(teacher_id,int) and not isinstance(teacher_id,bool) else conn.execute('SELECT id FROM teachers WHERE login_id=? COLLATE NOCASE',(target_login,)).fetchone()
         if not target:
             raise HTTPException(404,'변경할 계정을 찾을 수 없습니다.')
         backup_dir=db_path.parent/'backups'
@@ -59,13 +59,26 @@ def main():
     print('서버를 종료한 상태에서 실행하세요. 기존 원장님 비밀번호로 인증한 뒤 지정한 계정의 PIN만 변경합니다.')
     admin_login=input('관리자 로그인 아이디: ').strip()
     old=getpass.getpass('기존 관리자 비밀번호: ')
-    target=input('변경할 계정의 로그인 아이디: ').strip()
+    kind=input('일반 선생님이면 T, 원장님이면 D: ').strip().upper()
+    teacher_id=None
+    if kind=='T':
+        try:
+            teacher_id=int(input('선생님 내부 번호 (teacher_id / 동명이인 구분 번호): ').strip())
+        except ValueError:
+            print('번호는 정수로 입력해 주세요.')
+            return 1
+        target=None
+    elif kind=='D':
+        target=input('변경할 원장님 로그인 아이디: ').strip()
+    else:
+        print('T 또는 D를 입력해 주세요.')
+        return 1
     pin=getpass.getpass('새 PIN (숫자 4자리): ')
     if pin!=getpass.getpass('새 PIN 확인: '):
         print('입력한 PIN이 일치하지 않습니다. 변경하지 않았습니다.')
         return 1
     try:
-        snapshot=reset_pin(db,admin_login,old,target,pin)
+        snapshot=reset_pin(db,admin_login,old,target,pin,teacher_id=teacher_id)
     except HTTPException as exc:
         print(exc.detail)
         return 1

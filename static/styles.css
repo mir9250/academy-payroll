@@ -21,3 +21,6 @@ button,input,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.
 
 .page-header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
 .settlement-card{margin-bottom:20px}.settlement-card details{margin-top:18px}.field textarea{width:100%;min-height:80px;border:1px solid var(--border);border-radius:10px;padding:12px;font:inherit;color:var(--ink);background:var(--paper)}
+.assignment-panel{border:1px solid var(--border);border-radius:14px;padding:16px;margin:12px 0}.assignment-panel input[type=checkbox]{width:18px;height:18px;accent-color:var(--sea);margin-right:7px}.tuition-group{border:1px solid var(--border);border-radius:14px;margin:16px 0;padding:16px}.tuition-group legend{font-weight:700;color:var(--sea);padding:0 7px}#settlement-student-list{margin:18px 0}.card details{margin-top:15px}
+.academy-utilities{margin-top:19px}
+.ratio-calculation{display:grid;gap:10px;margin:8px 0}.ratio-calculation>div{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid #dce6e0;padding:7px 0}.ratio-calculation dt{color:#48615b}.ratio-calculation dd{margin:0;text-align:right;font-weight:750}.ratio-calculation>div:last-child{font-size:18px;color:var(--sea-deep)}

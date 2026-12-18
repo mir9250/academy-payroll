@@ -1,4 +1,5 @@
 import io
+import json
 import sqlite3
 from contextlib import closing
 
@@ -40,18 +41,20 @@ def test_real_v13_migration_preserves_every_old_value(tmp_path):
     with closing(sqlite3.connect(db_path)) as db:
         columns={table:[r[1] for r in db.execute(f'PRAGMA table_info({table})')] for table in ('teachers','contracts','work_records','sessions','settings','auth_attempts','employment_events','payroll_reviews')}
         before={table:db.execute(f'SELECT * FROM {table}').fetchall() for table in columns}
+        original_teachers=before['teachers'][:]
+        before['teachers']=[tuple(None if columns['teachers'][i]=='login_id' and row[columns['teachers'].index('role')]=='teacher' else v for i,v in enumerate(row)) for row in before['teachers']]
     app=create_app(tmp_path)
     create_app(tmp_path)
     with closing(sqlite3.connect(db_path)) as db:
         for table,names in columns.items():
             assert db.execute(f"SELECT {','.join(names)} FROM {table}").fetchall()==before[table]
-        assert db.execute('PRAGMA user_version').fetchone()[0]==14
+        assert db.execute('PRAGMA user_version').fetchone()[0]==17
         assert db.execute('PRAGMA foreign_key_check').fetchall()==[]
     snapshots=list((tmp_path/'backups').glob('마이그레이션전_v13_*'))
     assert len(snapshots)==1
     with closing(sqlite3.connect(snapshots[0])) as db:
         assert db.execute('PRAGMA user_version').fetchone()[0]==13
-        assert db.execute('SELECT * FROM teachers').fetchall()==before['teachers']
+        assert db.execute('SELECT * FROM teachers').fetchall()==original_teachers
     with TestClient(app) as client:
         login(client,'old-admin')
         salary=client.get('/api/teachers/8/months/2026-08').json()['salary']
@@ -90,7 +93,8 @@ def test_extended_backup_roundtrip_and_tamper_rejection(tmp_path):
         login(admin,'admin')
         assert admin.get(endpoint).json()['net']==599000
         assert len(admin.get(endpoint).json()['history'])==2
-        assert admin.get(draft).json()['tax_amount'] is None
+        assert admin.get(draft).json()['tax_amount']==0
+        assert json.loads(admin.get(draft).json()['history'][0]['snapshot'])['tax_amount'] is None
         assert admin.get(draft).json()['revenue']==0
         profile=next(t for t in admin.get('/api/bootstrap').json()['teachers'] if t['id']==tid)
         assert profile['account_number']=='000-123' and profile['phone']=='010-0000-9999'
@@ -117,4 +121,6 @@ def test_old_v13_excel_without_new_columns(tmp_path):
         login(admin,'admin')
         profile=next(t for t in admin.get('/api/bootstrap').json()['teachers'] if t['id']==tid)
         assert profile['account_number']=='' and profile['pay_type']=='monthly'
+        assert not profile['credentials_set']
+        assert admin.put(f'/api/teachers/{tid}',json={'name':profile['name'],'password':'0123','pay_type':'monthly','amount':3000000}).status_code==200
         login(admin,'teacher')

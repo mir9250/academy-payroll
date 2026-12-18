@@ -32,7 +32,7 @@ def test_authorization_sessions_and_account_lifecycle(tmp_path):
         assert all('amount' not in t and 'phone' not in t and 'contract_history' not in t for t in public['teachers'])
         login(teacher,'teacher')
         cookie=teacher.cookies.get('payroll_session')
-        assert cookie and 'httponly' in teacher.post('/api/auth/login',json={'login_id':'teacher','password':PASSWORD}).headers['set-cookie'].lower()
+        assert cookie and 'httponly' in teacher.post('/api/auth/login',json={'teacher_id':a,'password':PASSWORD}).headers['set-cookie'].lower()
         assert teacher.get(f'/api/teachers/{a}/months/2026-11').status_code==200
         for method,path in [('get',f'/api/teachers/{b}/months/2026-11'),('get','/api/overview/2026-11'),('get','/api/backup/excel'),('put','/api/settings'),('post','/api/teachers'),('patch',f'/api/teachers/{b}/status?active=false')]:
             assert getattr(teacher,method)(path).status_code==403
@@ -50,8 +50,8 @@ def test_authorization_sessions_and_account_lifecycle(tmp_path):
         assert anonymous.get('/api/bootstrap').headers['cache-control']=='no-store'
         assert anonymous.post('/api/auth/login',headers={'Origin':'https://evil.example'},json={'login_id':'admin','password':PASSWORD}).status_code==403
         for _ in range(5):
-            assert anonymous.post('/api/auth/login',json={'login_id':'teacher2','password':'9999'}).status_code==401
-        assert anonymous.post('/api/auth/login',json={'login_id':'teacher2','password':PASSWORD}).status_code==429
+            assert anonymous.post('/api/auth/login',json={'teacher_id':b,'password':'9999'}).status_code==401
+        assert anonymous.post('/api/auth/login',json={'teacher_id':b,'password':PASSWORD}).status_code==429
     with sqlite3.connect(tmp_path/'academy_payroll.sqlite3') as conn:
         values=conn.execute('SELECT password_hash FROM teachers').fetchall()
         assert all(v[0].startswith('scrypt$') and PASSWORD not in v[0] for v in values)

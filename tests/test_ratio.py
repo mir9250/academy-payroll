@@ -62,7 +62,7 @@ def test_settlement_status_confirmation_history_and_access(tmp_path):
         assert teacher.put(endpoint,json={}).status_code==403
         assert anonymous.get(endpoint).status_code==401
         missing=admin.get(endpoint).json()
-        assert missing['status']=='missing' and missing['revenue'] is None and missing['tax_amount'] is None
+        assert missing['status']=='missing' and missing['automatic']['total']==0 and missing['tax_amount'] is None
         assert missing['teacher_share_bps']==6000 and missing['base_deduction']==20000
         payload=dict(revenue=1000000,base_deduction=20000,teacher_share_bps=6000,tax_amount=None,expected_revision=0,status='draft',memo='가상 정산 메모')
         assert admin.put(endpoint,json=payload).status_code==200

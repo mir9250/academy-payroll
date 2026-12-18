@@ -147,7 +147,7 @@ def settlement_view(conn, teacher_id, month):
     return data
 
 
-def save_settlement(conn, teacher_id, month, payload, actor_id):
+def save_settlement(conn, teacher_id, month, payload, actor_id, *, reviewed=False):
     current = settlement_view(conn, teacher_id, month)
     revision = payload.get('expected_revision')
     if type(revision) is not int or revision != current['revision']:
@@ -160,7 +160,7 @@ def save_settlement(conn, teacher_id, month, payload, actor_id):
         raise HTTPException(422, '정산 상태 또는 메모가 올바르지 않습니다.')
     data = {key:payload.get(key) for key in ('revenue','base_deduction','teacher_share_bps','tax_amount')}
     calculated = allocation(data)
-    if status=='completed' and (calculated['errors'] or current['review_reasons']):
+    if status=='completed' and (calculated['errors'] or current['review_reasons'] and not reviewed):
         raise HTTPException(422, ' · '.join(calculated['errors'] + current['review_reasons']))
     now = datetime.now().isoformat(timespec='microseconds')
     data.update(teacher_id=teacher_id,month=month,contract_id=current['contract_id'],memo=memo,
@@ -221,7 +221,7 @@ def validate_extended_backup(teachers, contracts, settlements, histories):
             raise ValueError('정산 이력 메타데이터 불일치')
         revisions[key][row['revision']]=snapshot
     for key,row in latest.items():
-        if sorted(revisions[key])!=list(range(1,row['revision']+1)) or revisions[key][row['revision']]!={k:row[k] for k in SETTLEMENT_COLUMNS}:
+        if sorted(revisions[key])!=list(range(1,row['revision']+1)) or {k:revisions[key][row['revision']].get(k) for k in SETTLEMENT_COLUMNS}!={k:row[k] for k in SETTLEMENT_COLUMNS}:
             raise ValueError('정산 변경 이력 누락 또는 최종 버전 불일치')
 
 

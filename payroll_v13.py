@@ -14,7 +14,7 @@ LOGIN_FAILURE_LIMIT = 5
 LOGIN_COOLDOWN_SECONDS = 300
 
 PAY_TYPES = {'hourly': '시급', 'daily': '일급', 'monthly': '월급', 'ratio': '비율'}
-TEACHER_COLUMNS = ['id', 'name', 'phone', 'hourly_rate', 'role', 'is_active', 'created_at', 'login_id', 'bank_name', 'account_number', 'account_holder']
+TEACHER_COLUMNS = ['id', 'name', 'phone', 'hourly_rate', 'role', 'is_active', 'created_at', 'login_id', 'bank_name', 'account_number', 'account_holder', 'account_key']
 WORK_COLUMNS = ['id', 'teacher_id', 'work_date', 'start_time', 'end_time', 'minutes', 'applied_hourly_rate', 'updated_at', 'applied_pay_type', 'applied_amount', 'withholding_bps']
 CONTRACT_COLUMNS = ['id', 'teacher_id', 'effective_date', 'pay_type', 'amount', 'withholding_bps', 'is_active', 'teacher_share_bps', 'default_deduction', 'tax_mode']
 
@@ -91,7 +91,9 @@ def migrate(conn, backup_dir):
 def public_teacher(conn, teacher, include_private=False):
     private = {'phone','bank_name','account_number','account_holder'}
     result = {key: teacher[key] for key in TEACHER_COLUMNS if include_private or key not in private}
-    result['credentials_set'] = bool(teacher['password_hash'])
+    result.pop('account_key', None)
+    result['display_name'] = teacher['name'] + (f" (구분 번호 {teacher['id']})" if teacher['role']=='teacher' and conn.execute("SELECT count(*) FROM teachers WHERE name=? AND role='teacher'", (teacher['name'],)).fetchone()[0]>1 else '')
+    result['credentials_set'] = bool(teacher['password_hash'] and (teacher['role']=='teacher' or teacher['login_id']))
     contract = contract_on(conn, teacher['id'], date.today().isoformat())
     latest = conn.execute('SELECT * FROM contracts WHERE teacher_id=? ORDER BY effective_date DESC LIMIT 1', (teacher['id'],)).fetchone()
     result.update(pay_type=contract['pay_type'] if contract else 'hourly', amount=contract['amount'] if contract else teacher['hourly_rate'])

@@ -155,7 +155,7 @@ def test_director_and_management_history(browser_page):
 
 def test_direct_urls_fallbacks_and_rapid_navigation(browser_page):
     page, base, tid = browser_page
-    assert page.request.post(base+'/api/auth/login',data={'login_id':'teacher','password':PASSWORD}).ok
+    assert page.request.post(base+'/api/auth/login',data={'teacher_id':tid,'password':PASSWORD}).ok
     page.goto(base+f'/#teacher/{tid}')
     screen(page,f'#teacher/{tid}','출퇴근 시각 입력')
     page.reload()
@@ -203,7 +203,7 @@ def test_ui_contract_registration_logout_and_access_guard(browser_page):
     page.locator('#teacher-pay-type').select_option('monthly')
     playwright.expect(page.locator('#teacher-amount-label')).to_have_text('월 급여 (원) *')
     page.locator('#teacher-name').fill('월급 선생님')
-    page.locator('#teacher-login').fill('monthly')
+    playwright.expect(page.locator('#teacher-login')).to_have_count(0)
     page.locator('#teacher-password').fill(PASSWORD)
     page.locator('#teacher-amount').fill('3000000')
     page.locator('#contract-date').fill('2026-01-01')
@@ -338,21 +338,24 @@ def test_ratio_management_settlement_privacy_and_teacher_view(browser_page,tmp_p
     playwright.expect(page.locator('#teacher-share')).to_be_disabled()
     assert page.locator('#teacher-share').evaluate('(el)=>!el.willValidate')
     page.locator('#teacher-contract-kind').select_option('ratio')
-    for selector,value in [('#teacher-name','가상 비율 강사'),('#teacher-login','ratio-ui'),('#teacher-password',PASSWORD),('#teacher-phone','010-0000-1234'),('#teacher-bank-name','가상 은행'),('#teacher-account-number','000-111-222'),('#teacher-account-holder','가상 예금주'),('#teacher-share','60.25'),('#contract-date','2026-01-01')]:
+    for selector,value in [('#teacher-name','가상 비율 강사'),('#teacher-password',PASSWORD),('#teacher-phone','010-0000-1234'),('#teacher-bank-name','가상 은행'),('#teacher-account-number','000-111-222'),('#teacher-account-holder','가상 예금주'),('#teacher-share','60.25'),('#contract-date','2026-01-01')]:
         page.locator(selector).fill(value)
     playwright.expect(page.locator('#academy-share')).to_have_value('39.75')
     page.locator('[name=default_deduction]').fill('10000')
     page.locator('#create-teacher-form [type=submit]').click()
     playwright.expect(page.locator('#teacher-name')).to_have_value('')
-    row=next(t for t in page.request.get(base+'/api/bootstrap').json()['teachers'] if t['login_id']=='ratio-ui')
+    row=next(t for t in page.request.get(base+'/api/bootstrap').json()['teachers'] if t['name']=='가상 비율 강사')
     ratio_id=row['id']
     click(page,'director')  # Explicit management back action is the director screen.
     screen(page,'#director','가상 비율 강사')
     page.locator(f'[data-action=open-director-teacher][data-id="{ratio_id}"]').click()
     route=f'#director/teacher/{ratio_id}'
     screen(page,route,'비율제 월별 정산')
-    playwright.expect(page.locator('#settlement-form [name=tax_amount]')).to_have_value('')
-    playwright.expect(page.locator('#settlement-preview')).to_contain_text('실수령액 미입력')
+    playwright.expect(page.locator('#settlement-form [name=tax_amount]')).to_be_hidden()
+    playwright.expect(page.locator('#settlement-preview')).to_contain_text('기본공제액이 총원비를 초과')
+    page.locator('#settlement-adjustments > summary').click()
+    page.locator('#settlement-adjusted').check()
+    page.locator('#adjustment-reason').fill('가상 직접 입력 예외')
     page.locator('#settlement-form [name=revenue]').fill('1010000')
     page.locator('#settlement-form [name=tax_amount]').fill('2500')
     page.locator('#settlement-form [name=memo]').fill('원장 전용 가상 메모')
@@ -363,12 +366,13 @@ def test_ratio_management_settlement_privacy_and_teacher_view(browser_page,tmp_p
     screen(page,route,'비율제 월별 정산')
     page.locator('#settlement-form [data-status=completed]').click()
     playwright.expect(page.locator('.settlement-card > .pill')).to_have_text('정산 완료')
+    page.locator('#settlement-edit > summary').click()
     page.locator('#settlement-form [name=tax_amount]').fill('3000')
     page.once('dialog',lambda dialog:dialog.dismiss())
     page.locator('#settlement-form [data-status=completed]').click()
     page.once('dialog',lambda dialog:dialog.accept())
     page.locator('#settlement-form [data-status=completed]').click()
-    playwright.expect(page.locator('.settlement-card details summary')).to_contain_text('3건')
+    playwright.expect(page.locator('.settlement-card > details').last.locator('summary').first).to_contain_text('3건')
     page.screenshot(path=str(tmp_path/'ratio-settlement.png'),full_page=True)
     # Canvas draw calls must never contain private contact/bank fields or academy allocations.
     page.evaluate("() => {window.drawnText=[]; const old=CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText=function(t,...args){window.drawnText.push(String(t));return old.call(this,t,...args);};}")
@@ -381,7 +385,7 @@ def test_ratio_management_settlement_privacy_and_teacher_view(browser_page,tmp_p
     with page.expect_download() as downloaded: click(page,'download-png')
     assert downloaded.value.suggested_filename.endswith('.png')
     page.locator('#logout-button').click()
-    assert page.request.post(base+'/api/auth/login',data={'login_id':'ratio-ui','password':PASSWORD}).ok
+    assert page.request.post(base+'/api/auth/login',data={'teacher_id':ratio_id,'password':PASSWORD}).ok
     page.goto(base+f'/#teacher/{ratio_id}')
     screen(page,f'#teacher/{ratio_id}','출퇴근 시각 입력')
     playwright.expect(page.locator('#app')).to_contain_text('599,500원')
@@ -390,3 +394,91 @@ def test_ratio_management_settlement_privacy_and_teacher_view(browser_page,tmp_p
     playwright.expect(page.locator('#settlement-form')).to_have_count(0)
     page.goto(base+'/#management')
     screen(page,'#management','접근 권한이 없습니다.')
+
+
+def test_v16_teacher_pin_only_and_duplicate_labels(browser_page):
+    page,base,tid=browser_page
+    click(page,'director');login_ui(page,'admin')
+    screen(page,'#director','선생님별 월간 현황')
+    click(page,'manage')
+    screen(page,'#management','신규 선생님 등록')
+    playwright.expect(page.locator('#teacher-login')).to_have_count(0)
+    page.locator('#teacher-role').select_option('director')
+    playwright.expect(page.locator('#teacher-login')).to_be_visible()
+    assert page.locator('#teacher-login').evaluate('(el)=>el.required')
+    page.locator('#teacher-role').select_option('teacher')
+    page.locator('#teacher-name').fill('라우팅 테스트')
+    page.locator('#teacher-password').fill('9876')
+    page.locator('#create-teacher-form [type=submit]').click()
+    playwright.expect(page.locator('#teacher-name')).to_have_value('')
+    page.request.post(base+'/api/auth/logout')
+    page.goto(base+'/#teachers')
+    playwright.expect(page.locator('[data-action=open-teacher]')).to_have_count(2)
+    playwright.expect(page.locator('#app')).to_contain_text(f'구분 번호 {tid}')
+    page.locator(f'[data-action=open-teacher][data-id="{tid}"]').click()
+    playwright.expect(page.locator('#login-form [name=login_id]')).to_have_count(0)
+    login_ui(page)
+    screen(page,f'#teacher/{tid}','출퇴근 시각 입력')
+
+
+def test_teacher_create_edit_omit_login_dom_and_payload(browser_page,tmp_path):
+    page,base,_=browser_page
+    errors=[];page.on('pageerror',lambda error:errors.append(str(error)))
+    click(page,'director');login_ui(page,'admin')
+    screen(page,'#director','선생님별 월간 현황')
+    click(page,'manage');screen(page,'#management','신규 선생님 등록')
+    form=page.locator('#create-teacher-form')
+    playwright.expect(form.locator('[name=login_id]')).to_have_count(0)
+    playwright.expect(page.locator('#teacher-login-field')).to_have_count(0)
+    # A role switch creates/removes the element, including on switching back.
+    page.locator('#teacher-role').select_option('director')
+    playwright.expect(form.locator('[name=login_id]')).to_have_count(1)
+    page.locator('#teacher-login').fill('director-draft')
+    page.locator('#teacher-role').select_option('teacher')
+    playwright.expect(form.locator('[name=login_id]')).to_have_count(0)
+    page.locator('#teacher-role').select_option('director')
+    playwright.expect(page.locator('#teacher-login')).to_have_value('director-draft')
+    page.locator('#teacher-role').select_option('teacher')
+    assert not page.locator('#teacher-auth-fields').evaluate("el=>el.classList.contains('form-pair')")
+    page.locator('#teacher-name').fill('아이디 없는 강사')
+    page.locator('#teacher-password').fill(PASSWORD)
+    page.locator('#teacher-phone').fill('000-123')
+    page.screenshot(path=str(tmp_path/'teacher-create-without-id.png'),full_page=True)
+    with page.expect_response(lambda r:r.url==base+'/api/teachers' and r.request.method=='POST') as saved:
+        form.locator('[type=submit]').click()
+    response=saved.value
+    assert response.ok and 'login_id' not in response.request.post_data_json
+    tid=response.json()['teacher']['id']
+    playwright.expect(page.locator('#teacher-name')).to_have_value('')
+    route=f'#management/edit/{tid}'
+    page.goto(base+'/'+route);screen(page,route,'변경사항 저장')
+    form=page.locator('#edit-teacher-form')
+    playwright.expect(form.locator('[name=login_id]')).to_have_count(0)
+    playwright.expect(page.locator('#teacher-login-field')).to_have_count(0)
+    playwright.expect(page.locator('#teacher-phone')).to_have_value('000-123')
+    playwright.expect(page.locator('#teacher-password')).to_have_value('')
+    assert not page.locator('#teacher-password').evaluate('el=>el.required')
+    page.locator('#teacher-phone').fill('000-456')
+    page.screenshot(path=str(tmp_path/'teacher-edit-without-id.png'),full_page=True)
+    with page.expect_response(lambda r:r.url==base+f'/api/teachers/{tid}' and r.request.method=='PUT') as saved:
+        form.locator('[type=submit]').click()
+    assert saved.value.ok and 'login_id' not in saved.value.request.post_data_json
+    playwright.expect(page.locator('#teacher-phone')).to_have_value('000-456')
+    page.reload()
+    playwright.expect(page.locator('#edit-teacher-form [name=login_id]')).to_have_count(0)
+    playwright.expect(page.locator('#teacher-phone')).to_have_value('000-456')
+    # Director registration keeps its required ID field and ID/PIN authentication.
+    page.goto(base+'/#management');screen(page,'#management','신규 선생님 등록')
+    page.locator('#teacher-role').select_option('director')
+    playwright.expect(page.locator('#teacher-login')).to_have_count(1)
+    assert page.locator('#teacher-login').evaluate('el=>el.required')
+    page.locator('#teacher-name').fill('검증 원장')
+    page.locator('#teacher-login').fill('verified-director')
+    page.locator('#teacher-password').fill(PASSWORD)
+    with page.expect_response(lambda r:r.url==base+'/api/teachers' and r.request.method=='POST') as saved:
+        page.locator('#create-teacher-form [type=submit]').click()
+    assert saved.value.ok and saved.value.request.post_data_json['login_id']=='verified-director'
+    assert page.request.post(base+'/api/auth/login',data={'login_id':'verified-director','password':PASSWORD}).ok
+    page.request.post(base+'/api/auth/logout')
+    assert page.request.post(base+'/api/auth/login',data={'teacher_id':tid,'password':PASSWORD}).ok
+    assert errors==[]
