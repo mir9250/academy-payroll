@@ -6,6 +6,11 @@ on:
         description: Optional successful Windows run whose EXE will be upgraded in the smoke test
         required: false
         type: string
+      verify_existing_only:
+        description: Diagnostic only, test a prior EXE without creating a distribution
+        required: false
+        type: boolean
+        default: false
   push:
     branches: [deployment/windows-packaging, main]
     tags: ['v*']
@@ -32,10 +37,13 @@ jobs:
           python scripts/verify_distribution.py
           python -c "import struct,sys; assert sys.platform=='win32' and struct.calcsize('P')==8; print(sys.version)"
       - name: Full Windows regression suite
+        if: inputs.verify_existing_only != true
         run: python -m pytest -q --junitxml=dist/test-results.xml
       - name: Build single-file Windows x64 EXE
+        if: inputs.verify_existing_only != true
         run: python -m PyInstaller --clean --noconfirm AcademyPayroll.spec
       - name: Check packaged archive privacy
+        if: inputs.verify_existing_only != true
         run: python scripts/verify_distribution.py dist/AcademyPayroll.exe
       - name: Download optional previous Windows build
         if: github.event_name == 'workflow_dispatch' && inputs.previous_run_id != ''
@@ -54,6 +62,12 @@ jobs:
           $zip = Get-ChildItem "$env:RUNNER_TEMP/AcademyPayroll-previous" -Filter 'AcademyPayroll-windows-x64-*.zip' | Select-Object -First 1
           if ($zip) { Expand-Archive $zip.FullName "$env:RUNNER_TEMP/AcademyPayroll-previous" -Force }
           if (-not (Test-Path "$env:RUNNER_TEMP/AcademyPayroll-previous/AcademyPayroll.exe")) { throw 'Previous EXE missing' }
+      - name: Stage prior EXE for diagnostic validation only
+        if: inputs.verify_existing_only == true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/AcademyPayroll-previous/AcademyPayroll.exe" dist/AcademyPayroll.exe
       - name: Verify normal launch, offline UI, storage and EXE upgrade
         shell: pwsh
         run: |
@@ -65,8 +79,10 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Create ZIP, SHA256 and dependency manifest
+        if: inputs.verify_existing_only != true
         run: python scripts/package_windows.py dist
       - name: Upload installable distribution
+        if: inputs.verify_existing_only != true
         uses: actions/upload-artifact@v4
         with:
           name: AcademyPayroll-windows-x64-${{ github.run_number }}-${{ github.sha }}

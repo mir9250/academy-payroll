@@ -48,6 +48,15 @@ def main():
     windows = Path(os.environ['SystemRoot'])
     environment['PATH'] = os.pathsep.join(str(p) for p in (windows/'System32', windows, windows/'System32'/'Wbem'))
     environment['PAYROLL_DATA_DIR'] = str(package_dir / 'must-not-be-used')
+    if os.environ.get('GITHUB_ACTIONS')=='true':
+        # Hosted Windows profiles do not guarantee a configured HTTP association
+        # or completed browser first-run. Select the installed Edge as this test
+        # process's default browser; the shipped application remains unchanged.
+        candidates=[Path(os.environ.get(key,''))/'Microsoft/Edge/Application/msedge.exe' for key in ('ProgramFiles(x86)','ProgramFiles')]
+        edge=next((p for p in candidates if p.is_file()),None)
+        assert edge, 'The Windows test runner must provide Edge'
+        environment['BROWSER']=f'"{edge}" --no-first-run --no-default-browser-check --new-window %s &'
+        report['test_browser']='installed Edge, selected as test default; first-run suppressed'
     assert shutil.which('python', path=environment['PATH']) is None
     assert shutil.which('pip', path=environment['PATH']) is None
     user32 = ctypes.windll.user32
