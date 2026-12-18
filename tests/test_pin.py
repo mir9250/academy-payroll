@@ -51,7 +51,7 @@ def test_both_roles_accept_pin_as_string(tmp_path,pin):
         assert admin.post('/api/auth/logout').status_code==200
         assert admin.post('/api/auth/login',json={'login_id':'admin','password':pin}).status_code==200
         assert teacher.post('/api/auth/login',json={'teacher_id':tid,'password':pin}).status_code==200
-        assert teacher.post('/api/auth/login',json={'login_id':'teacher','password':pin}).status_code==200
+        assert teacher.post('/api/auth/login',json={'login_id':'teacher','password':pin}).status_code==401
 
 
 def test_shared_account_cooldown_expires_and_reset_clears_it(tmp_path):
@@ -60,10 +60,10 @@ def test_shared_account_cooldown_expires_and_reset_clears_it(tmp_path):
         setup_admin(admin)
         tid=register(admin).json()['teacher']['id']
         for index in range(5):
-            identity={'teacher_id':tid} if index%2 else {'login_id':'TEACHER'}
+            identity={'teacher_id':tid}
             response=teacher.post('/api/auth/login',json={**identity,'password':'9999'})
             assert response.status_code==401
-        for identity in ({'teacher_id':tid},{'login_id':'teacher'}):
+        for identity in ({'teacher_id':tid},):
             blocked=teacher.post('/api/auth/login',json={**identity,'password':PASSWORD})
             assert blocked.status_code==429 and 1<=int(blocked.headers['retry-after'])<=300
         db_path=tmp_path/'academy_payroll.sqlite3'

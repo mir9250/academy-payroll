@@ -22,20 +22,29 @@ from pathlib import Path
 from typing import Any
 
 from runtime_paths import data_directory
+from academy_v16 import migrate_v16
+from student_registration import migrate_student_registration, REGISTRATION_BACKUP_TABLES
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from payroll_v13 import (migrate, password_hash, verify_password, public_teacher, contract_on,
-                         calculate_salary, LOGIN_FAILURE_LIMIT, LOGIN_COOLDOWN_SECONDS, PAY_TYPES, TEACHER_COLUMNS, WORK_COLUMNS, CONTRACT_COLUMNS)
+                         LOGIN_FAILURE_LIMIT, LOGIN_COOLDOWN_SECONDS, PAY_TYPES, TEACHER_COLUMNS, WORK_COLUMNS, CONTRACT_COLUMNS)
 
-from payroll_v14 import (migrate_v14, calculate_salary, settlement_view, save_settlement,
+from payroll_v14 import (migrate_v14,
                          PRIVATE_COLUMNS, SETTLEMENT_COLUMNS, HISTORY_COLUMNS, validate_extended_backup)
+
+from academy_v15 import (migrate_v15, GRADES, get_student, save_student, list_students,
+                         tuition_view, save_tuition, assignment_view, set_assignments,
+                         BACKUP_TABLES, V15_SETTLEMENT_COLUMNS,
+                         normalize_legacy_settlements, validate_academy_backup)
+
+from ratio_payroll import calculate_salary, settlement_view, save_settlement, validate_policy_backup
 
 ROOT = Path(__file__).resolve().parent
 MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
@@ -61,6 +70,8 @@ class TeacherInput(BaseModel):
     teacher_share_bps: int | None = Field(default=None, ge=0, le=10000, strict=True)
     default_deduction: int | None = Field(default=None, ge=0, le=1_000_000_000_000, strict=True)
     tax_mode: str = 'manual'
+    student_ids: list[StrictInt] | None = Field(default=None)
+    assignment_month: str | None = None
 
 
 class WorkInput(BaseModel):
@@ -81,7 +92,7 @@ def clean_teacher(data: TeacherInput) -> dict[str, Any]:
         raise HTTPException(422, "역할이 올바르지 않습니다.")
     if data.pay_type not in PAY_TYPES:
         raise HTTPException(422, '급여 유형이 올바르지 않습니다.')
-    login_id = data.login_id.strip() if data.login_id is not None else None
+    login_id = data.login_id.strip() if data.role == 'director' and data.login_id is not None else None
     if login_id is not None and not re.fullmatch(r'[A-Za-z0-9_.-]{3,80}', login_id):
         raise HTTPException(422, '아이디는 영문·숫자·._- 3~80자로 입력해 주세요.')
     if data.role=='teacher' and data.pay_type=='hourly' and (data.amount or data.hourly_rate)>1_000_000:
@@ -214,7 +225,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         if not salary["hourly_rate_label"]:
             salary["hourly_rate_label"] = str(teacher["hourly_rate"])
         if for_teacher:
-            teacher = {key:teacher[key] for key in ('id','name','role','is_active','login_id','credentials_set')}
+            teacher = {key:teacher[key] for key in ('id','name','display_name','role','is_active','login_id','credentials_set')}
             if salary.get('is_ratio'):
                 salary.pop('teacher_share_bps',None)
                 salary['review_reason'] = '정산 확인 필요' if salary['needs_review'] else ''
@@ -241,8 +252,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         sheet('정산확인',['teacher_id','month','reason'],reviews)
         settlements=[dict(r) for r in conn.execute('SELECT * FROM ratio_settlements ORDER BY teacher_id,month')]
         histories=[dict(r) for r in conn.execute('SELECT * FROM ratio_settlement_history ORDER BY teacher_id,month,revision')]
-        sheet('비율정산',SETTLEMENT_COLUMNS,settlements)
+        sheet('비율정산',V15_SETTLEMENT_COLUMNS,settlements)
         sheet('정산변경이력',HISTORY_COLUMNS,histories)
+        for name,table,columns in BACKUP_TABLES+REGISTRATION_BACKUP_TABLES:
+            sheet(name,columns,[dict(r) for r in conn.execute(f'SELECT * FROM {table}')])
         # Include record-free monthly salary months through the current month, plus contract months.
         groups={(r['work_date'][:7],r['teacher_id']) for r in records}
         groups.update((r['month'],r['teacher_id']) for r in reviews)
@@ -263,7 +276,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             summary.append(dict(month=month,teacher_id=tid,teacher_name=by_id[tid]['name'],**payroll))
         sheet('월별급여',['month','teacher_id','teacher_name','total_minutes','gross','withholding','net','work_days','pay_type','amount','needs_review','review_reason'],summary)
         settings=get_settings(conn)
-        sheet('설정',['key','value'],[{'key':k,'value':v} for k,v in settings.items()]+[{'key':'format_version','value':'14'}])
+        sheet('설정',['key','value'],[{'key':k,'value':v} for k,v in settings.items()]+[{'key':'format_version','value':'17'}])
         for ws in wb:
             ws.freeze_panes='A2'
             ws.auto_filter.ref=ws.dimensions
@@ -323,17 +336,39 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             teachers=rows('선생님정보',TEACHER_COLUMNS[:7])
             records=rows('근무기록',WORK_COLUMNS[:8])
             settings={str(r['key']):str(r['value'] or '') for r in rows('설정',['key','value'])}
-            extended=settings.get('format_version')=='14'
-            modern=settings.get('format_version') in ('13','14')
-            if settings.get('format_version') not in (None,'','13','14'):
+            academy_format=settings.get('format_version') in ('15','16','17')
+            extended=settings.get('format_version') in ('14','15','16','17')
+            modern=settings.get('format_version') in ('13','14','15','16','17')
+            if settings.get('format_version') not in (None,'','13','14','15','16','17'):
                 raise ValueError('지원하지 않는 백업 버전입니다.')
             contracts=rows('급여계약',CONTRACT_COLUMNS if extended else CONTRACT_COLUMNS[:7]) if modern else []
             events=rows('재직변경',['id','teacher_id','effective_date','is_active']) if modern else []
             reviews=rows('정산확인',['teacher_id','month','reason']) if modern else []
-            settlements=rows('비율정산',SETTLEMENT_COLUMNS) if extended else []
+            settlements=rows('비율정산',V15_SETTLEMENT_COLUMNS if academy_format else SETTLEMENT_COLUMNS) if extended else []
             histories=rows('정산변경이력',HISTORY_COLUMNS) if extended else []
-            ids=set(); logins=set()
+            academy_data={table:rows(name,columns) if academy_format else [] for name,table,columns in BACKUP_TABLES}
+            for name,table,columns in REGISTRATION_BACKUP_TABLES:
+                academy_data[table]=rows(name,columns) if settings.get('format_version')=='17' else []
+            if settings.get('format_version')!='17':
+                for student in academy_data['students']:
+                    dates=[h['effective_date'] for h in academy_data['student_history'] if h['student_id']==student['id']]
+                    if not dates:raise ValueError('학생 최초 등록일 누락')
+                    academy_data['student_registrations'].append({'student_id':student['id'],'registered_on':min(dates)})
+            for table in ('students','student_history'):
+                for row in academy_data[table]:
+                    for key in ('phone','school','notes'):
+                        if row.get(key) is None:row[key]=''
+            for row in academy_data['settlement_students']:
+                if row.get('review_note') is None:row['review_note']=''
+            ids=set(); logins=set(); account_keys=set()
             for t in teachers:
+                key=t.get('account_key')
+                if settings.get('format_version') in ('16','17'):
+                    if not isinstance(key,str) or not re.fullmatch(r'[0-9a-f]{32}',key) or key in account_keys:
+                        raise ValueError('계정 내부 키 오류')
+                    account_keys.add(key)
+                else:
+                    t['account_key']=secrets.token_hex(16)
                 tid=int(t['id']); active=int(t['is_active']); rate=int(t['hourly_rate'])
                 if tid<=0 or tid in ids or active not in (0,1) or not 1<=rate<=1_000_000:
                     raise ValueError('선생님 정보가 올바르지 않습니다.')
@@ -404,8 +439,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 raise ValueError('학원 설정 또는 공제율 오류')
             for row in settlements:
                 row['memo']=row.get('memo') or ''
+                if academy_format and row.get('manual_reason') is None:row['manual_reason']=''
+            normalize_legacy_settlements(settlements)
             validate_extended_backup(teachers,contracts,settlements,histories)
-            return teachers,records,contracts,events,reviews,settings,modern,settlements,histories
+            validate_academy_backup(academy_data,teachers,contracts,settlements,histories)
+            validate_policy_backup(academy_data,settlements,histories)
+            return teachers,records,contracts,events,reviews,settings,modern,settlements,histories,academy_data
         except (ValueError,TypeError,KeyError,OverflowError,AttributeError) as exc:
             raise HTTPException(422,'엑셀 복원 데이터 검증에 실패했습니다. 원본 양식·계약·정산 계산·변경 이력을 확인해 주세요.') from None
         finally:
@@ -415,6 +454,9 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     with connect() as conn:
         migrate(conn, backup_dir)
         migrate_v14(conn, backup_dir)
+        migrate_v15(conn, backup_dir)
+        migrate_v16(conn, backup_dir)
+        migrate_student_registration(conn, backup_dir)
     app = FastAPI(title="학원 급여 관리 MVP",docs_url=None,redoc_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["127.0.0.1","localhost","testserver"])
 
@@ -467,7 +509,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             response = await call_next(request)
             response.headers['Cache-Control'] = 'no-store'
             return response
-        return await call_next(request)
+        response = await call_next(request)
+        if path in ('/', '/static/index.html', '/static/app.js', '/static/styles.css'):
+            response.headers['Cache-Control'] = 'no-cache'
+        return response
 
     @app.post('/api/auth/setup')
     def setup(request: Request, payload: TeacherInput):
@@ -502,7 +547,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         with lock, connect() as conn:
             now = int(time.time())
             # Both name-selection and login-ID requests share the same account budget.
-            row = conn.execute('SELECT * FROM teachers WHERE id=?' if isinstance(tid,int) and not isinstance(tid,bool) else 'SELECT * FROM teachers WHERE login_id=? COLLATE NOCASE', (tid if isinstance(tid,int) and not isinstance(tid,bool) else login_id,)).fetchone()
+            row = conn.execute('SELECT * FROM teachers WHERE id=?' if isinstance(tid,int) and not isinstance(tid,bool) else "SELECT * FROM teachers WHERE role='director' AND login_id=? COLLATE NOCASE", (tid if isinstance(tid,int) and not isinstance(tid,bool) else login_id,)).fetchone()
             key = f"account:{row['id']}" if row else f"unknown:{request.client.host}"
             attempts = conn.execute('SELECT * FROM auth_attempts WHERE key=?', (key,)).fetchone()
             if attempts and attempts['blocked_until'] > now:
@@ -513,7 +558,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             # Use the same expensive hash path for unprovisioned and unknown accounts.
             dummy = 'scrypt$' + '00'*16 + '$' + '00'*64
             valid = verify_password(password, row['password_hash'] if row and row['password_hash'] else dummy)
-            if not row or not row['is_active'] or not valid or payload.get('role',row['role'])!=row['role']:
+            if not row or (isinstance(tid,int) and row['role']!='teacher') or not row['is_active'] or not valid or payload.get('role',row['role'])!=row['role']:
                 failures = previous_failures + 1
                 conn.execute('INSERT OR REPLACE INTO auth_attempts VALUES (?,?,?)', (key, failures, now+LOGIN_COOLDOWN_SECONDS if failures>=LOGIN_FAILURE_LIMIT else 0))
                 conn.commit()
@@ -541,7 +586,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             teachers = [public_teacher(conn,r,include_private=bool(user and user['role']=='director')) for r in conn.execute('SELECT * FROM teachers ORDER BY is_active DESC,name,id')]
             if not user or user['role']!='director':
                 # Only the chosen person's detailed payroll may be exposed to a teacher.
-                teachers = [{k:t[k] for k in ('id','name','role','is_active','login_id','credentials_set')}
+                teachers = [{k:t[k] for k in ('id','name','display_name','role','is_active','login_id','credentials_set')}
                             for t in teachers if t['is_active'] or user and t['id']==user['id']]
             return {'teachers':teachers,'settings':get_settings(conn),
                     'user':{k:user[k] for k in ('id','name','role','login_id')} if user else None,
@@ -570,7 +615,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     @app.post('/api/teachers')
     def register_teacher(payload: TeacherInput):
         t=clean_teacher(payload)
-        if not t['login_id']:
+        if t['role']=='director' and not t['login_id']:
             raise HTTPException(422,'로그인 아이디를 입력해 주세요.')
         hashed=password_hash(payload.password)
         with lock,connect() as conn:
@@ -580,6 +625,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 conn.execute('UPDATE teachers SET bank_name=?,account_number=?,account_holder=? WHERE id=?', (t['bank_name'] or '',t['account_number'] or '',t['account_holder'] or '',tid))
                 if t['role']=='teacher':
                     insert_contract(conn,tid,t)
+                if payload.student_ids is not None:
+                    assignment_month=payload.assignment_month or t['effective_date'][:7]
+                    check_month(assignment_month)
+                    set_assignments(conn,tid,payload.student_ids,assignment_month+'-01')
                 conn.commit()
             except sqlite3.IntegrityError:
                 raise HTTPException(409,'이미 사용 중인 로그인 아이디입니다.') from None
@@ -592,8 +641,8 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             old=get_teacher(conn,teacher_id)
             if old['role'] != t['role']:
                 raise HTTPException(422,'기존 기록 보호를 위해 등록된 계정의 역할은 바꿀 수 없습니다. 새 계정을 등록해 주세요.')
-            login_id=t['login_id'] if t['login_id'] is not None else old['login_id']
-            if not login_id:
+            login_id=(t['login_id'] if t['login_id'] is not None else old['login_id']) if t['role']=='director' else None
+            if t['role']=='director' and not login_id:
                 raise HTTPException(422,'로그인 아이디를 설정해 주세요.')
             hashed=password_hash(payload.password) if payload.password else None
             if not old['credentials_set'] and not hashed:
@@ -613,6 +662,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                     insert_contract(conn,teacher_id,t)
                     if t['pay_type']=='hourly':
                         conn.execute('UPDATE teachers SET hourly_rate=? WHERE id=?',(t['amount'],teacher_id))
+                if changed and t['pay_type']!='ratio' and payload.student_ids is None:
+                    set_assignments(conn,teacher_id,[],t['effective_date'])
+                if payload.student_ids is not None:
+                    assignment_month=payload.assignment_month or t['effective_date'][:7]
+                    check_month(assignment_month)
+                    set_assignments(conn,teacher_id,payload.student_ids,assignment_month+'-01')
                 conn.commit()
             except sqlite3.IntegrityError:
                 raise HTTPException(409,'이미 사용 중인 로그인 아이디입니다.') from None
@@ -726,6 +781,74 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             conn.commit()
             return {'backup':backup_after_change(conn)}
 
+    @app.get('/api/students')
+    def students(query: str='', grade: str | None=None, active: bool | None=None, as_of: str | None=None):
+        with lock, connect() as conn:
+            return {'students':list_students(conn,query,grade,None if active is None else int(active),as_of),'grades':GRADES}
+
+    @app.get('/api/students/{student_id}')
+    def student_detail(student_id: int):
+        with lock, connect() as conn:
+            return get_student(conn,student_id)
+
+    @app.post('/api/students')
+    def register_student(payload: dict):
+        with lock, connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            student=save_student(conn,payload)
+            conn.commit()
+            return {'student':student,'backup':backup_after_change(conn)}
+
+    @app.put('/api/students/{student_id}')
+    def edit_student(student_id: int,payload: dict):
+        with lock, connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            student=save_student(conn,payload,student_id)
+            conn.commit()
+            return {'student':student,'backup':backup_after_change(conn)}
+
+    @app.patch('/api/students/{student_id}/status')
+    def student_status(student_id: int,payload: dict):
+        with lock, connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            old=get_student(conn,student_id)
+            values={key:old[key] for key in ('name','grade','phone','school','notes')}
+            values.update(is_active=payload.get('is_active'),effective_date=payload.get('effective_date'))
+            student=save_student(conn,values,student_id)
+            conn.commit()
+            return {'student':student,'backup':backup_after_change(conn)}
+
+    @app.get('/api/tuition')
+    def tuition(month: str):
+        with lock, connect() as conn:
+            return tuition_view(conn,month)
+
+    @app.put('/api/tuition')
+    def update_tuition(payload: dict):
+        with lock, connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            result=save_tuition(conn,payload)
+            conn.commit()
+            return {**result,'backup':backup_after_change(conn)}
+
+    @app.get('/api/student-assignments')
+    def student_choices(month: str, teacher_id: int=0):
+        with lock, connect() as conn:
+            return assignment_view(conn,teacher_id,month)
+
+    @app.put('/api/teachers/{teacher_id}/students')
+    def update_assignments(teacher_id: int,payload: dict):
+        with lock, connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            effective=payload.get('effective_date')
+            if not effective:
+                month=payload.get('effective_month','')
+                check_month(month)
+                effective=month+'-01'
+            set_assignments(conn,teacher_id,payload.get('student_ids'),effective)
+            conn.commit()
+            return {**assignment_view(conn,teacher_id,effective[:7]),'backup':backup_after_change(conn)}
+
     @app.put("/api/settings")
     def change_settings(payload: SettingsInput):
         name = payload.academy_name.strip()
@@ -753,15 +876,17 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         content=await file.read(MAX_EXCEL_BYTES+1)
         if len(content)>MAX_EXCEL_BYTES:
             raise HTTPException(413,"엑셀 파일이 너무 큽니다(최대 12MB).")
-        teachers,records,contracts,events,reviews,settings,modern,settlements,histories = parse_restore(content)
+        teachers,records,contracts,events,reviews,settings,modern,settlements,histories,academy_data = parse_restore(content)
         with lock,connect() as conn:
             current={r['id']:dict(r) for r in conn.execute('SELECT * FROM teachers')}
             # Excel never contains password hashes. Retain credentials only for matching identities.
             for t in teachers:
                 old=current.get(t['id'])
-                same=old and old['role']==t['role'] and (old['login_id']==t['login_id'] if modern else old['name']==t['name'])
+                same=old and old['role']==t['role'] and (old['account_key']==t['account_key'] if settings.get('format_version') in ('16','17') else t['role']=='director' and (old['login_id']==t['login_id'] if modern else old['name']==t['name']))
                 t['password_hash']=old['password_hash'] if same else None
-                if same and not modern:t['login_id']=old['login_id']
+                if same:
+                    t['account_key']=old['account_key']
+                    if not modern:t['login_id']=old['login_id']
             # Retain the signed-in director even when importing a pre-account workbook.
             principal=current[request.state.user['id']]
             imported=next((t for t in teachers if t['id']==principal['id']),None)
@@ -773,7 +898,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 conn.backup(dst)
             try:
                 conn.execute('BEGIN IMMEDIATE')
-                for table in ('sessions','ratio_settlement_history','ratio_settlements','payroll_reviews','employment_events','contracts','work_records','teachers'):
+                for table in ('student_registration_corrections','student_registrations','settlement_students','teacher_students','student_history','students','tuition_rates','sessions','ratio_settlement_history','ratio_settlements','payroll_reviews','employment_events','contracts','work_records','teachers'):
                     conn.execute(f'DELETE FROM {table}')
                 def insert(table,columns,items):
                     for item in items:
@@ -781,8 +906,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 insert('teachers',TEACHER_COLUMNS+['password_hash'],teachers)
                 insert('work_records',WORK_COLUMNS,records)
                 insert('contracts',CONTRACT_COLUMNS,contracts)
-                insert('ratio_settlements',SETTLEMENT_COLUMNS,settlements)
+                insert('ratio_settlements',V15_SETTLEMENT_COLUMNS,settlements)
                 insert('ratio_settlement_history',HISTORY_COLUMNS,histories)
+                for _,table,columns in BACKUP_TABLES+REGISTRATION_BACKUP_TABLES:
+                    insert(table,columns,academy_data[table])
                 insert('employment_events',['id','teacher_id','effective_date','is_active'],events)
                 insert('payroll_reviews',['teacher_id','month','reason'],reviews)
                 for k in ('academy_name','principal_name'):
@@ -791,7 +918,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             except Exception:
                 conn.rollback()
                 raise HTTPException(422,'복원 도중 오류가 발생하여 기존 데이터는 유지했습니다.') from None
-            return {'restored_teachers':len(teachers),'restored_records':len(records),'reauth_required':True,
+            return {'restored_teachers':len(teachers),'restored_records':len(records),'restored_students':len(academy_data['students']),'reauth_required':True,
                     'backup':backup_after_change(conn)}
 
     app.mount("/static",StaticFiles(directory=ROOT / "static"),name="static")
